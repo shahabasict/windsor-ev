@@ -1,0 +1,346 @@
+{
+  "formatVersion": 1,
+  "database": {
+    "version": 1,
+    "identityHash": "3cc7007a006709160b4ffe547a66643e",
+    "entities": [
+      {
+        "tableName": "readings",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `polledAt` INTEGER NOT NULL, `carTime` INTEGER, `soc` REAL, `rangeKm` REAL, `odometerKm` REAL, `auxVoltage` REAL, `isPluggedIn` INTEGER, `isCharging` INTEGER, `powerKw` REAL, `chargeRemainingMin` INTEGER, `batteryEnergyKwh` REAL, `capacityKwh` REAL, `kmSinceLastCharge` REAL, `kwhSinceLastCharge` REAL, `chargeStartAt` INTEGER, `chargeEndAt` INTEGER, `source` TEXT NOT NULL, `server` TEXT)",
+        "fields": [
+          {
+            "fieldPath": "id",
+            "columnName": "id",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "polledAt",
+            "columnName": "polledAt",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "carTime",
+            "columnName": "carTime",
+            "affinity": "INTEGER",
+            "notNull": false
+          },
+          {
+            "fieldPath": "soc",
+            "columnName": "soc",
+            "affinity": "REAL",
+            "notNull": false
+          },
+          {
+            "fieldPath": "rangeKm",
+            "columnName": "rangeKm",
+            "affinity": "REAL",
+            "notNull": false
+          },
+          {
+            "fieldPath": "odometerKm",
+            "columnName": "odometerKm",
+            "affinity": "REAL",
+            "notNull": false
+          },
+          {
+            "fieldPath": "auxVoltage",
+            "columnName": "auxVoltage",
+            "affinity": "REAL",
+            "notNull": false
+          },
+          {
+            "fieldPath": "isPluggedIn",
+            "columnName": "isPluggedIn",
+            "affinity": "INTEGER",
+            "notNull": false
+          },
+          {
+            "fieldPath": "isCharging",
+            "columnName": "isCharging",
+            "affinity": "INTEGER",
+            "notNull": false
+          },
+          {
+            "fieldPath": "powerKw",
+            "columnName": "powerKw",
+            "affinity": "REAL",
+            "notNull": false
+          },
+          {
+            "fieldPath": "chargeRemainingMin",
+            "columnName": "chargeRemainingMin",
+            "affinity": "INTEGER",
+            "notNull": false
+          },
+          {
+            "fieldPath": "batteryEnergyKwh",
+            "columnName": "batteryEnergyKwh",
+            "affinity": "REAL",
+            "notNull": false
+          },
+          {
+            "fieldPath": "capacityKwh",
+            "columnName": "capacityKwh",
+            "affinity": "REAL",
+            "notNull": false
+          },
+          {
+            "fieldPath": "kmSinceLastCharge",
+            "columnName": "kmSinceLastCharge",
+            "affinity": "REAL",
+            "notNull": false
+          },
+          {
+            "fieldPath": "kwhSinceLastCharge",
+            "columnName": "kwhSinceLastCharge",
+            "affinity": "REAL",
+            "notNull": false
+          },
+          {
+            "fieldPath": "chargeStartAt",
+            "columnName": "chargeStartAt",
+            "affinity": "INTEGER",
+            "notNull": false
+          },
+          {
+            "fieldPath": "chargeEndAt",
+            "columnName": "chargeEndAt",
+            "affinity": "INTEGER",
+            "notNull": false
+          },
+          {
+            "fieldPath": "source",
+            "columnName": "source",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "server",
+            "columnName": "server",
+            "affinity": "TEXT",
+            "notNull": false
+          }
+        ],
+        "primaryKey": {
+          "autoGenerate": true,
+          "columnNames": [
+            "id"
+          ]
+        },
+        "indices": [
+          {
+            "name": "index_readings_source_polledAt",
+            "unique": false,
+            "columnNames": [
+              "source",
+              "polledAt"
+            ],
+            "orders": [],
+            "createSql": "CREATE INDEX IF NOT EXISTS `index_readings_source_polledAt` ON `${TABLE_NAME}` (`source`, `polledAt`)"
+          }
+        ],
+        "foreignKeys": []
+      },
+      {
+        "tableName": "charge_sessions",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `startAt` INTEGER NOT NULL, `endAt` INTEGER, `startSoc` REAL, `endSoc` REAL, `capacityKwh` REAL NOT NULL, `startOdometerKm` REAL, `endOdometerKm` REAL, `kwhAdded` REAL NOT NULL, `avgPowerKw` REAL, `peakPowerKw` REAL, `powerSamples` INTEGER NOT NULL, `fastSamples` INTEGER NOT NULL, `kind` TEXT NOT NULL, `kmSincePrevCharge` REAL, `kwhSincePrevCharge` REAL, `socUsedSincePrevCharge` REAL, `gapFlag` INTEGER NOT NULL, `inferred` INTEGER NOT NULL, `lastReadingAt` INTEGER NOT NULL, `open` INTEGER NOT NULL, `source` TEXT NOT NULL)",
+        "fields": [
+          {
+            "fieldPath": "id",
+            "columnName": "id",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "startAt",
+            "columnName": "startAt",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "endAt",
+            "columnName": "endAt",
+            "affinity": "INTEGER",
+            "notNull": false
+          },
+          {
+            "fieldPath": "startSoc",
+            "columnName": "startSoc",
+            "affinity": "REAL",
+            "notNull": false
+          },
+          {
+            "fieldPath": "endSoc",
+            "columnName": "endSoc",
+            "affinity": "REAL",
+            "notNull": false
+          },
+          {
+            "fieldPath": "capacityKwh",
+            "columnName": "capacityKwh",
+            "affinity": "REAL",
+            "notNull": true
+          },
+          {
+            "fieldPath": "startOdometerKm",
+            "columnName": "startOdometerKm",
+            "affinity": "REAL",
+            "notNull": false
+          },
+          {
+            "fieldPath": "endOdometerKm",
+            "columnName": "endOdometerKm",
+            "affinity": "REAL",
+            "notNull": false
+          },
+          {
+            "fieldPath": "kwhAdded",
+            "columnName": "kwhAdded",
+            "affinity": "REAL",
+            "notNull": true
+          },
+          {
+            "fieldPath": "avgPowerKw",
+            "columnName": "avgPowerKw",
+            "affinity": "REAL",
+            "notNull": false
+          },
+          {
+            "fieldPath": "peakPowerKw",
+            "columnName": "peakPowerKw",
+            "affinity": "REAL",
+            "notNull": false
+          },
+          {
+            "fieldPath": "powerSamples",
+            "columnName": "powerSamples",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "fastSamples",
+            "columnName": "fastSamples",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "kind",
+            "columnName": "kind",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "kmSincePrevCharge",
+            "columnName": "kmSincePrevCharge",
+            "affinity": "REAL",
+            "notNull": false
+          },
+          {
+            "fieldPath": "kwhSincePrevCharge",
+            "columnName": "kwhSincePrevCharge",
+            "affinity": "REAL",
+            "notNull": false
+          },
+          {
+            "fieldPath": "socUsedSincePrevCharge",
+            "columnName": "socUsedSincePrevCharge",
+            "affinity": "REAL",
+            "notNull": false
+          },
+          {
+            "fieldPath": "gapFlag",
+            "columnName": "gapFlag",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "inferred",
+            "columnName": "inferred",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "lastReadingAt",
+            "columnName": "lastReadingAt",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "open",
+            "columnName": "open",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "source",
+            "columnName": "source",
+            "affinity": "TEXT",
+            "notNull": true
+          }
+        ],
+        "primaryKey": {
+          "autoGenerate": true,
+          "columnNames": [
+            "id"
+          ]
+        },
+        "indices": [
+          {
+            "name": "index_charge_sessions_source_startAt",
+            "unique": false,
+            "columnNames": [
+              "source",
+              "startAt"
+            ],
+            "orders": [],
+            "createSql": "CREATE INDEX IF NOT EXISTS `index_charge_sessions_source_startAt` ON `${TABLE_NAME}` (`source`, `startAt`)"
+          },
+          {
+            "name": "index_charge_sessions_source_open",
+            "unique": false,
+            "columnNames": [
+              "source",
+              "open"
+            ],
+            "orders": [],
+            "createSql": "CREATE INDEX IF NOT EXISTS `index_charge_sessions_source_open` ON `${TABLE_NAME}` (`source`, `open`)"
+          }
+        ],
+        "foreignKeys": []
+      },
+      {
+        "tableName": "app_meta",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`key` TEXT NOT NULL, `value` TEXT, PRIMARY KEY(`key`))",
+        "fields": [
+          {
+            "fieldPath": "key",
+            "columnName": "key",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "value",
+            "columnName": "value",
+            "affinity": "TEXT",
+            "notNull": false
+          }
+        ],
+        "primaryKey": {
+          "autoGenerate": false,
+          "columnNames": [
+            "key"
+          ]
+        },
+        "indices": [],
+        "foreignKeys": []
+      }
+    ],
+    "views": [],
+    "setupQueries": [
+      "CREATE TABLE IF NOT EXISTS room_master_table (id INTEGER PRIMARY KEY,identity_hash TEXT)",
+      "INSERT OR REPLACE INTO room_master_table (id,identity_hash) VALUES(42, '3cc7007a006709160b4ffe547a66643e')"
+    ]
+  }
+}

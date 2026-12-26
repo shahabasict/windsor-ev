@@ -1,0 +1,26 @@
+# Gradle / Android build output
+.gradle/
+build/
+captures/
+.externalNativeBuild/
+.cxx/
+*.apk
+*.aab
+
+# Local machine config: never commit
+local.properties
+.idea/
+*.iml
+.DS_Store
+
+# Secrets: credentials, saved MG sessions, signing keys
+*.env
+.env*
+mg.env
+*.jks
+*.keystore
+mg-session.json
+
+# Raw MG frames and probe output may hold tokens or the VIN
+raw-frames/
+probe-output/
