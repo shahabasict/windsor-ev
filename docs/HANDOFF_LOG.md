@@ -27,3 +27,11 @@ Both agents append here. Newest entry at the bottom. Format: AGENTS.md §10.
 - Most important unknown: whether the side account gets a charging status (`Status.charge`) and from which server. Record it after the first live probe.
 **Open questions for the owner:** none blocking. See the summary in the chat.
 **Live MG calls made:** 0
+
+## 2026-12-26 · Mac agent
+**Commits:** (branch mac-agent)
+**Did:** Set up the Mac: JDK 17 registered (user-level symlink), Android SDK at `/opt/homebrew/share/android-commandlinetools` (platform-tools, android-35, build-tools 35.0.0, emulator, system image android-35 google_apis arm64-v8a), AVD `windsor`, `local.properties` (git-ignored), `gh` installed. Ran the full ladder 1–8 on the Mac. Installed the debug APK on the emulator and ran the demo loop; installed the debug APK on the owner's phone (Samsung SM-S928B, Android 17) over adb for step 10.
+**Ladder:** 1✅ (Gradle 8.11.1, JDK 17.0.20.1) 2✅ (59 tests) 3✅ (29 tests) 4✅ 5✅ (3 tests) 6✅ (0 errors; 36 "newer version" warnings) 7✅ (emulator API 35: demo loop → SLOW 42→100 % +21.9 kWh 7 h 6 m and FAST 20→80 % +22.9 kWh 47 m; Stats renders; "Charging stopped" and "12 V battery low" notifications shown) 8✅ (WorkManager jobs scheduled; demo steps keep arriving ~20 s) 9⛔ (waiting for owner's side-account credentials / OK for first live call) 10⏳ (app installed; side account not yet entered)
+**Version changes:** none
+**Open problems / questions:** Need the side-account credentials for the first live call. Owner prefers the phone if possible: either enter the side account directly in the app's Settings → Test connection (one login + one read, credentials never on the Mac), or create `~/.config/windsorcharge/mg.env` (`MG_PHONE`, `MG_PASSWORD`, optional `MG_VIN`, chmod 600) outside the repo for `./gradlew :telematics:liveProbe -PliveOk=yes`. On the Mac, `gh` is installed but not authenticated to GitHub, so the PR needs `gh auth login` (or the owner can open it from the pushed branch). Local setup changes outside the repo: `~/.zshrc` exports, `local.properties`, AVD, SDK packages.
+**Live MG calls made:** 0
