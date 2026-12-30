@@ -15,7 +15,12 @@ const val CHARGE_STATUS_APP_LEN = 63
 private const val STATUS_RESULT_PENDING = 0
 private const val STATUS_RESULT_SESSION_INVALID = 2
 private const val CHARGE_RESULT_UNAVAILABLE = 5
-private const val STATUS_ATTEMPTS = 10
+// WindsorCharge: 40 polls (~60 s) on one status request, as mg-windsor-ha does: a parked car's
+// telematics unit can take longer than 15 s to wake, and a new request restarts the wake-up.
+// (Upstream windsor-telematics: 10; mg-ismart-india-client: 30.)
+internal const val STATUS_ATTEMPTS = 40
+/** The charging frame keeps mg-ismart-india-client's shorter budget (CHARGE_ATTEMPTS). */
+internal const val CHARGE_ATTEMPTS = 10
 private const val STATUS_DELAY_MS = 1500L
 
 /** MPIECC — the parsed header of a TAP v2.1 response. */
@@ -421,17 +426,19 @@ internal suspend fun pollTappedRequest(
     unavailableResults: Set<Int> = emptySet(),
     tolerateFramingErrors: Boolean = false,
     delayMs: ((Long) -> Unit)? = null,
+    maxAttempts: Int = STATUS_ATTEMPTS,
     onInvalidSession: suspend () -> Unit,
 ): Any? {
     suspend fun wait(attempts: Int) {
-        if (attempts < STATUS_ATTEMPTS) {
+        if (attempts < maxAttempts) {
             if (delayMs == null) kotlinx.coroutines.delay(STATUS_DELAY_MS) else delayMs(STATUS_DELAY_MS)
         }
     }
     for (loginAttempt in 0 until 2) {
         var eventId = 0
         var attempts = 0
-        while (attempts < STATUS_ATTEMPTS) {
+        var relogged = false
+        while (attempts < maxAttempts) {
             attempts += 1
             val text = post(eventId)
             val decoded = try {
@@ -447,6 +454,7 @@ internal suspend fun pollTappedRequest(
             if (result == STATUS_RESULT_SESSION_INVALID) {
                 if (loginAttempt == 0) {
                     onInvalidSession()
+                    relogged = true
                     break
                 }
                 throw io.windsor.telematics.TelematicsException("TAP session is invalid")
@@ -458,6 +466,10 @@ internal suspend fun pollTappedRequest(
             eventId = decoded.dispatcher.eventID ?: eventId
             wait(attempts)
         }
+        // Budget spent on a healthy session without the frame: done. Only a re-login starts a
+        // second round (mg-ismart-india-client's for/else). Before this fix a spent budget fell
+        // through into a fresh request, which restarts the car's wake-up.
+        if (!relogged) return null
     }
     return null
 }

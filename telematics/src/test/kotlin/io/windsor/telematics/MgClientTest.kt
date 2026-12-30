@@ -462,6 +462,39 @@ class MgClientTest {
     }
 
     @Test
+    fun `three logins in an hour stop the next one before anything is sent`() = runBlocking {
+        val mg = FakeMg()
+        val now = mg.nowMs
+        val saved = MgSessionState(recentLogins = listOf(now - 50 * 60_000, now - 20 * 60_000, now - 5 * 60_000))
+        val err = assertFailsWith<LoginThrottledException> { mg.client(saved = saved).read(false) }
+        assertEquals(now + 10 * 60_000, err.retryAtMs) // when the oldest is an hour old
+        assertTrue(mg.calls.isEmpty())
+        assertTrue(mg.oldCalls.isEmpty())
+    }
+
+    @Test
+    fun `logins older than an hour don't count, and each answered login is recorded`() = runBlocking {
+        val mg = FakeMg()
+        val now = mg.nowMs
+        mg.new[STATUS] = mutableListOf(Scripted.Data(recorded("comet_live_status")))
+        val saved = MgSessionState(recentLogins = listOf(now - 70 * 60_000, now - 65 * 60_000, now - 20 * 60_000))
+        val client = mg.client(saved = saved)
+        assertEquals(100, client.read(false).status.fuelLevel)
+        val logins = client.sessionState().recentLogins
+        assertEquals(2, logins.size) // the 20-minute-old one and this one
+        assertTrue(logins.last() >= now)
+    }
+
+    @Test
+    fun `a login that never reached MG is not counted`() = runBlocking {
+        val mg = FakeMg()
+        mg.new[LOGIN] = mutableListOf(Scripted.NoConnection, Scripted.NoConnection)
+        val client = mg.client()
+        assertFailsWith<TelematicsException> { client.read(false) } // falls back to the (fake, down) older server
+        assertTrue(client.sessionState().recentLogins.isEmpty())
+    }
+
+    @Test
     fun `a saved token is reused without logging in`() = runBlocking {
         val mg = FakeMg()
         mg.new[STATUS] = mutableListOf(Scripted.Data(recorded("comet_live_status")))

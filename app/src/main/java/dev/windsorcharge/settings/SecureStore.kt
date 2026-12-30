@@ -59,7 +59,7 @@ class SecureStore(private val context: Context) {
             .putString("phone", c.phone.trim())
             .putString("password", c.password)
             .putString("vin", c.vin?.trim()?.takeIf { it.isNotEmpty() })
-            .remove("newToken").remove("oldUid").remove("oldToken").remove("newSkippedUntil")
+            .remove("newToken").remove("oldUid").remove("oldToken").remove("newSkippedUntil").remove("loginTimes")
             .apply()
         hasCredentialsState.value = true
     }
@@ -74,11 +74,13 @@ class SecureStore(private val context: Context) {
         val uid = prefs.getString("oldUid", null)
         val token = prefs.getString("oldToken", null)
         val skipped = prefs.getLong("newSkippedUntil", 0)
-        if (newToken == null && (uid == null || token == null) && skipped == 0L) return null
+        val logins = prefs.getString("loginTimes", null)?.split(',')?.mapNotNull { it.toLongOrNull() }.orEmpty()
+        if (newToken == null && (uid == null || token == null) && skipped == 0L && logins.isEmpty()) return null
         return MgSessionState(
             newToken = newToken,
             oldSession = if (uid != null && token != null) TelematicsClient.Session(uid, token) else null,
             newServerSkippedUntil = skipped,
+            recentLogins = logins,
         )
     }
 
@@ -88,6 +90,7 @@ class SecureStore(private val context: Context) {
             .putString("oldUid", s.oldSession?.uid)
             .putString("oldToken", s.oldSession?.token)
             .putLong("newSkippedUntil", s.newServerSkippedUntil)
+            .putString("loginTimes", s.recentLogins.joinToString(","))
             .apply()
     }
 

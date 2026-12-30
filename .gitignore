@@ -24,3 +24,6 @@ mg-session.json
 # Raw MG frames and probe output may hold tokens or the VIN
 raw-frames/
 probe-output/
+
+# Files prepared for the other machine (patches, notes): not part of the repo
+handoff-to-mac/

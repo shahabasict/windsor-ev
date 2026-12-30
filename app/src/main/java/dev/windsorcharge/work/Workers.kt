@@ -68,6 +68,46 @@ object PollScheduler {
         restart(context)
     }
 
+    /**
+     * Schedules the next poll from [PollPolicy] and the latest reading. Used after every poll,
+     * scheduled or manual, so a manual read pushes the next background read back instead of
+     * leaving one queued minutes later.
+     */
+    suspend fun scheduleFromPolicy(context: Context) {
+        val app = context.applicationContext as WindsorApp
+        val graph = app.graph
+        val settings = graph.settings.current
+        if (settings.demoMode) {
+            schedule(context, DEMO_DELAY_MS, demo = true)
+            return
+        }
+        val dao = graph.db.dao()
+        val now = System.currentTimeMillis()
+        val decision = PollPolicy.next(
+            PollPolicy.Input(
+                now = now,
+                zone = ZoneId.systemDefault(),
+                lastReading = dao.latestReading(settings.source)?.toCore(),
+                loginBlockedUntil = dao.long(MetaKeys.LOGIN_BLOCKED_UNTIL),
+                paused = settings.paused || graph.secure.credentials() == null,
+                consecutiveFailures = dao.int(MetaKeys.FAILURES) ?: 0,
+            )
+        )
+        when (decision) {
+            PollPolicy.Decision.Paused -> {
+                // Nothing to schedule. (Not cancel(): this may run inside the poll worker itself;
+                // pausing and signing out cancel the chain through restart().)
+                dao.put(MetaKeys.NEXT_POLL_AT, null)
+                dao.put(MetaKeys.NEXT_POLL_REASON, "paused")
+            }
+            is PollPolicy.Decision.After -> {
+                schedule(context, decision.delayMs, demo = false)
+                dao.put(MetaKeys.NEXT_POLL_AT, now + decision.delayMs)
+                dao.put(MetaKeys.NEXT_POLL_REASON, decision.reason)
+            }
+        }
+    }
+
     /** Replaces whatever is scheduled with a fresh start (after a settings change). */
     suspend fun restart(context: Context) {
         val app = context.applicationContext as WindsorApp
@@ -89,44 +129,12 @@ object PollScheduler {
 class PollWorker(context: Context, params: WorkerParameters) : CoroutineWorker(context, params) {
     override suspend fun doWork(): Result {
         val app = applicationContext as WindsorApp
-        val graph = app.graph
         try {
-            graph.engine.sync(Trigger.SCHEDULED)
+            app.graph.engine.sync(Trigger.SCHEDULED)
         } finally {
-            scheduleNext(graph)
+            PollScheduler.scheduleFromPolicy(applicationContext)
         }
         return Result.success()
-    }
-
-    private suspend fun scheduleNext(graph: dev.windsorcharge.AppGraph) {
-        val settings = graph.settings.current
-        if (settings.demoMode) {
-            PollScheduler.schedule(applicationContext, PollScheduler.DEMO_DELAY_MS, demo = true)
-            return
-        }
-        val dao = graph.db.dao()
-        val now = System.currentTimeMillis()
-        val decision = PollPolicy.next(
-            PollPolicy.Input(
-                now = now,
-                zone = ZoneId.systemDefault(),
-                lastReading = dao.latestReading(settings.source)?.toCore(),
-                loginBlockedUntil = dao.long(MetaKeys.LOGIN_BLOCKED_UNTIL),
-                paused = settings.paused || graph.secure.credentials() == null,
-                consecutiveFailures = dao.int(MetaKeys.FAILURES) ?: 0,
-            )
-        )
-        when (decision) {
-            PollPolicy.Decision.Paused -> {
-                dao.put(MetaKeys.NEXT_POLL_AT, null)
-                dao.put(MetaKeys.NEXT_POLL_REASON, "paused")
-            }
-            is PollPolicy.Decision.After -> {
-                PollScheduler.schedule(applicationContext, decision.delayMs, demo = false)
-                dao.put(MetaKeys.NEXT_POLL_AT, now + decision.delayMs)
-                dao.put(MetaKeys.NEXT_POLL_REASON, decision.reason)
-            }
-        }
     }
 }
 

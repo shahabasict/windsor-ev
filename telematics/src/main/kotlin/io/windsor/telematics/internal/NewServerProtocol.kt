@@ -47,7 +47,12 @@ internal object NewServer {
     const val LIST_PATH = "/vehicle/list"
     const val STATUS_PATH = "/vehicle/status"
     const val CHARGE_PATH = "/vehicle/charging/status"
-    const val REQUEST_TIMEOUT_MS = 15_000L
+    /**
+     * Per-request timeout. mg-ismart-india-client uses 15 s; a live test (2026-12-27) saw the first
+     * /vehicle/status request to a parked Windsor time out at 15 s twice, so this waits 30 s before
+     * calling it a failure. A newer server that is really down is still detected, only later.
+     */
+    const val REQUEST_TIMEOUT_MS = 30_000L
 
     const val CODE_CAR_NOT_REACHED = 4
     const val CODE_UNAVAILABLE = 6

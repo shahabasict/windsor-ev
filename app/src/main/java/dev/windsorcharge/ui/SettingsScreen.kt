@@ -27,10 +27,12 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import dev.windsorcharge.core.Format
+import dev.windsorcharge.sync.SyncMessages
 
 @Composable
 fun SettingsScreen(vm: MainViewModel, state: UiState, busy: Boolean) {
@@ -39,6 +41,9 @@ fun SettingsScreen(vm: MainViewModel, state: UiState, busy: Boolean) {
     var password by remember { mutableStateOf("") }
     var vin by rememberSaveable { mutableStateOf("") }
     var capacity by rememberSaveable { mutableStateOf(state.settings.capacityOverrideKwh?.toString() ?: "") }
+    var departure by rememberSaveable {
+        mutableStateOf(state.settings.alerts.departureMinute?.let { "%02d:%02d".format(it / 60, it % 60) } ?: "")
+    }
     var confirmSave by rememberSaveable { mutableStateOf(false) }
     var confirmSignOut by rememberSaveable { mutableStateOf(false) }
     val export = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("text/csv")) { uri ->
@@ -73,14 +78,23 @@ fun SettingsScreen(vm: MainViewModel, state: UiState, busy: Boolean) {
             }
             if (!s.demoMode) {
                 Text("Logins sent to MG from this phone: ${state.sync.loginsSent}", style = MaterialTheme.typography.bodySmall)
+                state.latest?.let { r ->
+                    Text(
+                        "Last read ${Fmt.ago(r.polledAt)} from ${SyncMessages.serverName(r.server)}: " +
+                            if (r.isCharging != null) "charging status received." else "no charging status.",
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                }
             }
         }
 
         SectionCard("Battery") {
             Text(
                 "Used to turn battery % into kWh. Leave empty to use what the car reports" +
-                    (state.sync.carCapacityKwh?.let { " (${Format.oneDecimal(it)} kWh)" } ?: "") + ", or 38 kWh. " +
-                    "The Pro trims have 52.9 kWh. Now using ${Format.oneDecimal(state.capacityKwh)} kWh.",
+                    (state.sync.carCapacityKwh?.let { " (${Format.oneDecimal(it)} kWh)" } ?: "") +
+                    ", or what the app has measured from the car's own energy readings" +
+                    (state.sync.learnedCapacityKwh?.let { " (${Format.oneDecimal(it)} kWh)" } ?: " (after a few reads at 20 % or more)") +
+                    ", or 38 kWh. The Pro trims have 52.9 kWh. Now using ${Format.oneDecimal(state.capacityKwh)} kWh.",
                 style = MaterialTheme.typography.bodySmall,
             )
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -95,6 +109,22 @@ fun SettingsScreen(vm: MainViewModel, state: UiState, busy: Boolean) {
             Toggle("Charging stopped", s.alerts.chargingStopped) { v -> vm.setAlerts { it.copy(chargingStopped = v) } }
             Toggle("12 V battery low", s.alerts.low12v) { v -> vm.setAlerts { it.copy(low12v = v) } }
             Toggle("MG login problems", s.alerts.loginProblem) { v -> vm.setAlerts { it.copy(loginProblem = v) } }
+            Toggle("Low battery while parked", s.alerts.lowBattery) { v -> vm.setAlerts { it.copy(lowBattery = v) } }
+            Text("Below 15% and not plugged in.", style = MaterialTheme.typography.bodySmall)
+            Toggle("Battery care tips", s.alerts.batteryCare) { v -> vm.setAlerts { it.copy(batteryCare = v) } }
+            Text("A full charge once a week, and \"charge soon\" after a day under 20%. At most one a day.", style = MaterialTheme.typography.bodySmall)
+            Toggle("12 V battery getting weaker", s.alerts.auxTrend) { v -> vm.setAlerts { it.copy(auxTrend = v) } }
+            Toggle("Charge won't finish by departure", s.alerts.chargeByMorning) { v -> vm.setAlerts { it.copy(chargeByMorning = v) } }
+            Text(
+                "For overnight charges: warns when the car's countdown ends after your usual departure." +
+                    (s.alerts.departureMinute?.let { " Now: %02d:%02d.".format(it / 60, it % 60) } ?: " Set a time to turn it on."),
+                style = MaterialTheme.typography.bodySmall,
+            )
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedTextField(departure, { departure = it }, label = { Text("Usual departure (HH:MM)") }, singleLine = true,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), modifier = Modifier.weight(1f))
+                Button(onClick = { vm.setDeparture(departure) }) { Text("Set") }
+            }
         }
 
         SectionCard("Sync") {
@@ -103,6 +133,18 @@ fun SettingsScreen(vm: MainViewModel, state: UiState, busy: Boolean) {
                 "Paused: no reads and no logins. Use it while you need the MG app on the same account.",
                 style = MaterialTheme.typography.bodySmall,
             )
+            val unrestricted = rememberBackgroundUnrestricted()
+            val context = LocalContext.current
+            LabelValue("Background reads", if (unrestricted) "allowed" else "may be stopped")
+            if (!unrestricted) {
+                Text(
+                    "Android's battery optimisation can stop the background reads for hours, and charges get missed. " +
+                        "Allow WindsorCharge to run in the background. On a Samsung, also check Settings → Battery → " +
+                        "Background usage limits: WindsorCharge must not be in \"Sleeping\" or \"Deep sleeping\" apps.",
+                    style = MaterialTheme.typography.bodySmall,
+                )
+                OutlinedButton(onClick = { BackgroundAccess.request(context) }) { Text("Allow background reads") }
+            }
         }
 
         SectionCard("Demo") {

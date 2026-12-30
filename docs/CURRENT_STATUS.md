@@ -29,3 +29,9 @@
 
 ## Test credentials note
 - The supplied test credentials were used only in memory/on the device through the app; none were written to repo or temp files.
+
+## Update — 2026-12-29 (Agent A, Windows)
+- The live attempt above led to fixes for the sleeping-car wait: the older server is now asked on one request for ~60 s (a porting bug used to restart the request after 15 s), newer-server requests wait 30 s, and the app retries once after 20 s. See `docs/HANDOFF_LOG.md` (2026-12-29 entries).
+- Also new: a missed-unplug fix in the charge ledger, battery size learned from the car, a 3-logins-per-hour cap, clearer stop alerts, battery-care alerts and tips, the range at your mileage, and a home-screen widget.
+- Comparison with Volta (github.com/irshadm/volta-android): same older-server login as ours; Volta has no newer-server support and says it needs the **owner** account. Whether MG's newer server serves our **side** account is still the key unknown for ladder 9–10.
+- Next: install the new APK, wake the car, then one **Test connection** (it now reports the server and whether a charging status came).

@@ -206,6 +206,7 @@ class TelematicsClient private constructor(
                 want = { _, c -> c },
                 unavailableResults = setOf(CHARGE_RESULT_UNAVAILABLE),
                 tolerateFramingErrors = true,
+                maxAttempts = io.windsor.telematics.internal.CHARGE_ATTEMPTS,
                 onInvalidSession = { login() },
             ) as? ChargeStatus
             return statusObj.copy(charge = chargeObj)
@@ -222,6 +223,7 @@ class TelematicsClient private constructor(
             want = { _, c -> c },
             unavailableResults = setOf(CHARGE_RESULT_UNAVAILABLE),
             tolerateFramingErrors = true,
+            maxAttempts = io.windsor.telematics.internal.CHARGE_ATTEMPTS,
             onInvalidSession = { login() },
         ) as? ChargeStatus ?: throw ChargingStatusUnavailableException(
             "Charging status was not available after polling"

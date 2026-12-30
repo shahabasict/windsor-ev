@@ -43,3 +43,44 @@ Both agents append here. Newest entry at the bottom. Format: AGENTS.md §10.
 **Version changes:** none
 **Open problems / questions:** Car was likely asleep or without signal during the test (~21:01–21:14 IST). Retry while the car is awake (drive/unlock or wake via official MG app on the master account), then re-check ladder 9/10. Temporary diagnostic build may still be on the phone until clean `app-debug.apk` is reinstalled via `adb install -r`.
 **Live MG calls made:** 1 session (~21:12–21:14 IST): newer-server login + vehicle list OK, status request timed out (2×15 s); older-server login + vehicle list OK, TAP status poll 2×10 attempts returned pending/result 4, no status or charging frame; no identifiers recorded.
+
+## 2026-12-27 · Agent A (Claude Code, Windows), written before the Mac's live attempt
+**Commits:** on `main`, after the merge of PR #1. Kept uncommitted until 12-29, so the Mac agent had not seen these changes during its live attempt.
+**Read:** the Mac entry. Ladder 1–8 green on the Mac, APK on the owner's Samsung SM-S928B (Android 17), waiting for the side account for steps 9–10. Nothing to fix in code.
+**Did (aimed at step 10 on the phone):**
+- **Test connection says what came back**: "Read OK from MG's newer server: 64%, charging status received", or "…no charging status from MG…". That answers the big unknown (server, and whether the side account gets a charging status) on the phone itself, with no logs. Settings → MG account also shows the last read's server and whether it had a charging status.
+- **No extra read after a manual one:** a manual read that reached MG reschedules the background chain from `PollPolicy` (`PollScheduler.scheduleFromPolicy`, now shared with `PollWorker`), instead of leaving a poll queued 2 minutes later.
+- **Battery optimisation (Samsung):** Settings → Sync shows "Background reads: allowed / may be stopped" with an "Allow background reads" button (`REQUEST_IGNORE_BATTERY_OPTIMIZATIONS`, falling back to the settings lists). Home shows a banner while the app is optimised (real mode, account saved, not paused). The text also points to Samsung's "Sleeping / Deep sleeping apps" list, which this permission does not cover.
+**Ladder on Windows:** 1✅ 2✅ (59) 3✅ (29) 4✅ 5✅ (5 tests: +2 for the messages) 6✅ (0 errors; `BatteryLife` suppressed on purpose) 7✅ (emulator: the "Let app always run in background?" dialog appears; after Allow the app is on the device-idle whitelist and the card reads "allowed") 8✅ 9⛔ 10⏳
+**For the Mac agent / owner, step 10 on the phone:**
+1. Install the new APK.
+2. Settings → Sync → "Allow background reads" → Allow. On the Samsung, also make sure WindsorCharge isn't in Battery → Background usage limits → Sleeping / Deep sleeping apps.
+3. Settings → MG account: the side account → Save → **Test connection** (one login + one read).
+4. Write down the snackbar text (server and charging status) in this log. Put no numbers or identifiers in it beyond the server and yes/no.
+**Live MG calls made:** 0
+
+## 2026-12-29 · Agent A (Claude Code, Windows)
+**Commits:** on `main` after merging `origin/mac-agent` (356ff7f) locally. Not pushed when this entry was written.
+**Read:** the Mac's live attempt (car didn't answer on either server) and `docs/CURRENT_STATUS.md`. Compared our client with Volta (https://github.com/irshadm/volta-android, Apache-2.0), a trusted Kotlin MG app the owner found.
+**Findings:**
+- Volta logs in exactly like our older-server path (same TAP login frame, 16-char password, device id scheme, no retry of a rejected password). It has **no newer-server support** and its README says it needs the **owner** account ("shared accounts don't receive battery data"). Our side-account plan therefore depends on MG's newer server. If that never serves the side account, the owner account is the only alternative (owner's decision: it would sign the brother's MG app out).
+- Our older-server poll had a porting bug: when its 10 × 1.5 s budget ran out it fell through into a *second* request (eventId 0), which restarts the car's wake-up. That matches the Mac's "2 × 10 attempts" log.
+**Did (all with tests):**
+1. **Missed unplug** → `ChargeLedger.isStale`: a charging reading that finds an open session it can't belong to (odometer moved, SoC > 1.5 % lower, or the car's charge start after the session was last seen) closes it where it was last seen and opens a new one. Before, the two charges were merged into one wrong session.
+2. **Sleeping car:** older server asks on one request for 40 × 1.5 s (~60 s, as mg-windsor-ha), and a spent budget ends the poll (as mg-ismart-india-client). Charging read keeps 10. Newer-server request timeout 15 → 30 s (the Mac saw two 15 s timeouts). `MgCarSource` retries once after 20 s on `VehicleUnreachableException` (same session, no login).
+3. **Battery size learned** from energy ÷ SoC (`CapacityLearning`: median of the last 8 readings at ≥ 20 %, needs 3). Order: Settings → car's total capacity → learned → 38. Real car only, never demo. Shown in Settings → Battery.
+4. **Login cap:** `MgClient` allows 3 answered logins per hour (persisted with the session), then `LoginThrottledException` → app blocks until the oldest is an hour old, with a banner and alert. New credentials reset it.
+5. **Alert:** "Charging finished" normally; "Charging stopped: Stopped at 72% while still plugged in…" when the reading says plugged in, not charging, below 95 %.
+**Ladder on Windows:** 1✅ 2✅ (64) 3✅ (37) 4✅ 5✅ (5) 6✅ (0 errors) 7✅ (demo loop: SLOW 42→100 % and FAST 20→80 % unchanged; "Charging stopped … while still plugged in" after the fast charge, "12 V battery low") 8✅ 9⛔ 10⏳
+**For the Mac agent / owner, next live attempt:** install the new APK. Ideally wake the car first (unlock it, or open the MG app on the master account), then Settings → Test connection once. A read can now take up to ~3 minutes in the worst case. Record the snackbar (server, charging status yes/no) here.
+**Live MG calls made:** 0
+
+## 2026-12-29 (later) · Agent A (Claude Code, Windows)
+**Commits:** on `main`, together with the previous entry. Not pushed when this entry was written.
+**Did:** added the in-scope features found in Volta (re-implemented, Apache-2.0 credited in THIRD_PARTY_NOTICES):
+- `core/CarCare.kt` (pure, 7 tests): low-battery alert (< 15 % unplugged, re-arms at 20 %), battery-care tips ("Charge soon", "Time for a full charge"), 12 V trend (week-on-week resting-voltage drop), "charge won't finish by departure" (needs a departure time in Settings → Notifications), and the range estimate at your own km/kWh.
+- App: the care state is kept per dataset in app_meta (`care.<source>.*`; "Delete demo data" clears the demo one). New "Battery care" notification channel (low importance). Home shows the current tip and "≈ N km at your mileage". Settings has toggles for each new alert and a departure-time field.
+- Home-screen widget (`widget/BatteryWidget.kt`, plain RemoteViews): battery %, range, charging/plugged state, last read time. Redrawn after every stored reading, on app start, and on demo or account changes.
+**Ladder on Windows:** 1✅ 2✅ (64) 3✅ (44) 4✅ 5✅ (6) 6✅ (0 errors) 7✅ (demo loop; Home shows the range line; the widget added from the launcher's picker shows "42% · 103 km range · Not plugged in · Read 12:32 AM · demo" and updates itself) 8✅ 9⛔ 10⏳
+**Not exercised on a device:** the tips and the 12 V trend need days of real readings. The unit tests cover their rules.
+**Live MG calls made:** 0

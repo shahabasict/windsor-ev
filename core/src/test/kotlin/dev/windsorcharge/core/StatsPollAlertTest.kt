@@ -215,7 +215,25 @@ class AlertRulesTest {
         assertTrue(resumed.alerts.isEmpty())
 
         val stopped = AlertRules.evaluate(listOf(ChargeLedger.Event.Closed(closed)), null, null, started.memory, all, now)
+        assertEquals("Charging finished", stopped.alerts.single().title)
         assertEquals("Charged 34% → 80% (+17.5 kWh) in 6 h 10 m", stopped.alerts.single().text)
+    }
+
+    @Test
+    fun `a charge that stops short while still plugged in says so`() {
+        val plugged = CarReading(polledAt = now, isPluggedIn = true, isCharging = false, soc = 80.0)
+        val early = AlertRules.evaluate(listOf(ChargeLedger.Event.Closed(closed)), plugged, null, AlertMemory(), all, now).alerts.single()
+        assertEquals("Charging stopped", early.title)
+        assertEquals("Stopped at 80% while still plugged in. Charged 34% → 80% (+17.5 kWh) in 6 h 10 m.", early.text)
+        // Full, unplugged, or a reading that shows a new charge running: the ordinary message.
+        val full = closed.copy(endSoc = 100.0)
+        assertEquals("Charging finished", AlertRules.evaluate(listOf(ChargeLedger.Event.Closed(full)), plugged.copy(soc = 100.0), null, AlertMemory(), all, now).alerts.single().title)
+        assertEquals("Charging finished", AlertRules.evaluate(listOf(ChargeLedger.Event.Closed(closed)), plugged.copy(isPluggedIn = false), null, AlertMemory(), all, now).alerts.single().title)
+        assertEquals(
+            "Charging finished",
+            AlertRules.evaluate(listOf(ChargeLedger.Event.Closed(closed)), plugged.copy(isCharging = true), null, AlertMemory(), all, now)
+                .alerts.first { it.type == AlertType.CHARGING_STOPPED }.title,
+        )
     }
 
     @Test

@@ -10,7 +10,8 @@ may stop working whenever MG changes its servers.
 - **Charges:** every plug-in, with start and end time and %, % and kWh added, duration, average and peak kW, fast or slow.
 - **Mileage:** km and kWh since the last charge (the car's own counters), km/kWh, Wh/km and km per 1 % of battery, kept for every charge cycle.
 - **Stats:** km/kWh overall and for the last 10 cycles, average charge time and kWh, your usual plug-in hour, charges per week, simple charts.
-- **Home screen and alerts:** battery %, range, plugged in or charging, kW, time to full. Notifications when charging starts and stops, when the 12 V battery is low, and when there's a login problem.
+- **Home screen and alerts:** battery %, range (and how far it goes at your own mileage), plugged in or charging, kW, time to full, and a home-screen widget. Notifications when charging starts, finishes or stops early while plugged in, when the 12 V battery is low or getting weaker, when the battery is low while parked, when an overnight charge won't finish by your usual departure, and when there's a login problem.
+- **Battery care:** gentle tips for the Windsor's LFP battery: a full charge about once a week, and "charge soon" after a day under 20%.
 
 It never sends commands to the car (no lock, AC or anything else) and records no location.
 
@@ -23,7 +24,7 @@ It never sends commands to the car (no lock, AC or anything else) and records no
 5. Tap **Test connection**, or wait a few minutes for the first background read.
 6. **Recommended:** Android Settings → Apps → WindsorCharge → Battery → **Unrestricted**, so Android doesn't stop the background reads.
 
-If your battery isn't 38 kWh (the Pro trims have 52.9 kWh) and the car doesn't report its capacity, set it under **Settings → Battery**.
+The app measures your battery size from the car after a few reads. To set it yourself (the Pro trims have 52.9 kWh), use **Settings → Battery**. For the "won't finish by morning" alert, set your usual departure time under **Settings → Notifications**. To add the widget, long-press your home screen → Widgets → WindsorCharge.
 
 ## How it behaves
 

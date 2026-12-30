@@ -31,6 +31,10 @@ object ChargeLedger {
     /** A SoC rise bigger than this while the car says it is not charging is a bad reading. */
     const val MAX_SOC_JUMP = 30.0
     const val SOC_JUMP_WINDOW_MS = 30 * 60_000L
+    /** An open charge followed by a SoC this much lower was over: the car was driven since. */
+    const val STALE_SOC_DROP = 1.5
+    /** The car's own start time this long after the open charge was last seen means a new charge. */
+    const val STALE_START_SKEW_MS = 2 * 60_000L
     /** Without a charging status, SoC rising this much with the car parked means it charged. */
     const val INFER_SOC_RISE = 2.0
     /** The anchor reading for a session's start can be at most this old. */
@@ -98,6 +102,15 @@ object ChargeLedger {
         val events = mutableListOf<Event>()
 
         val newState = when {
+            charging == true && open != null && isStale(open, r) -> {
+                // The unplug was never seen: the car drove, or a new charge began after the old one.
+                // Close the old charge where it was last seen, then start this one on its own.
+                val ended = closeStale(open, r)
+                val s = openSession(r, prev, ended, capacityKwh, inferred = r.isCharging == null)
+                events += Event.Closed(ended)
+                events += Event.Opened(s)
+                state.copy(open = s, lastClosed = ended)
+            }
             charging == true && open != null -> {
                 val s = extend(open, r)
                 events += Event.Updated(s)
@@ -160,6 +173,40 @@ object ChargeLedger {
 
     private fun moved(fromKm: Double?, toKm: Double?): Boolean =
         fromKm != null && toKm != null && toKm - fromKm > MOVED_KM
+
+    /**
+     * Whether [open] is an earlier charge whose end the app never saw (adapted from Volta's
+     * ChargeTracker, Apache-2.0): the car has moved since, the battery is lower than the charge
+     * left it, or the car says the charge now running began after the open one was last seen.
+     */
+    internal fun isStale(open: ChargeSession, r: CarReading): Boolean {
+        if (moved(open.endOdometerKm ?: open.startOdometerKm, r.odometerKm)) return true
+        val soc = r.soc
+        val endSoc = open.endSoc
+        if (soc != null && endSoc != null && soc < endSoc - STALE_SOC_DROP) return true
+        val carStart = r.chargeStartAt
+        return carStart != null && carStart > open.lastReadingAt + STALE_START_SKEW_MS && carStart <= r.polledAt
+    }
+
+    /** Closes [open] where it was last seen charging. */
+    private fun closeStale(open: ChargeSession, r: CarReading): ChargeSession {
+        // While a new charge runs, the car's end time is that of the charge before: this one.
+        val carEnd = r.chargeEndAt?.takeIf {
+            it in (open.lastReadingAt - END_TIME_SKEW_MS)..r.polledAt && it > open.startAt &&
+                (r.chargeStartAt == null || it <= r.chargeStartAt)
+        }
+        val endAt = carEnd?.let { maxOf(it, open.lastReadingAt) } ?: open.lastReadingAt
+        val kwh = energyKwh(open.startSoc, open.endSoc, open.capacityKwh)
+        val avg = if (endAt - open.startAt >= 5 * 60_000L && kwh > 0) round2(kwh / ((endAt - open.startAt) / 3_600_000.0)) else null
+        return open.copy(
+            endAt = endAt,
+            kwhAdded = kwh,
+            avgPowerKw = avg,
+            kind = classify(open.powerSamples, open.fastSamples, avg),
+            gapFlag = true,
+            open = false,
+        )
+    }
 
     private fun canResume(last: ChargeSession, r: CarReading): Boolean {
         val endedAt = last.endAt ?: return false

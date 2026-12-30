@@ -283,6 +283,63 @@ class ChargeLedgerTest {
     }
 
     @Test
+    fun `a missed unplug followed by a drive and a new charge makes two sessions`() {
+        val h = Harness()
+        h.feed(reading(0, 40.0))
+        h.feed(reading(10, 40.0, charging = true))
+        h.feed(reading(20, 41.4, charging = true))
+        h.feed(reading(30, 42.8, charging = true)) // last seen charging; the unplug and the drive are never seen
+        val events = h.feed(reading(600, 30.0, charging = true, odo = 10_050.0))
+        assertEquals(listOf("Closed", "Opened"), events.map { it::class.simpleName })
+        h.feed(reading(610, 31.4, charging = true, odo = 10_050.0))
+        h.feed(reading(620, 32.8, charging = false, odo = 10_050.0))
+        val (first, second) = h.closed()
+        assertEquals(42.8, first.endSoc)
+        assertEquals(T0 + 30 * MIN, first.endAt)
+        assertEquals(ChargeLedger.round2(0.028 * CAP), first.kwhAdded)
+        assertEquals(30.0, second.startSoc)
+        assertEquals(32.8, second.endSoc)
+        assertEquals(10_050.0, second.startOdometerKm)
+    }
+
+    @Test
+    fun `a lower battery or a later car start time also ends the unseen charge`() {
+        val low = Harness()
+        low.feed(reading(0, 40.0, odo = null))
+        low.feed(reading(10, 40.0, charging = true, odo = null))
+        low.feed(reading(20, 60.0, charging = true, odo = null))
+        low.feed(reading(500, 45.0, charging = true, odo = null)) // no odometer, but 15 % lower
+        low.feed(reading(510, 46.4, charging = false, odo = null))
+        assertEquals(listOf(60.0, 46.4), low.closed().map { it.endSoc })
+
+        val later = Harness()
+        later.feed(reading(0, 40.0))
+        later.feed(reading(10, 40.0, charging = true, startAt = T0 + 5 * MIN))
+        later.feed(reading(20, 41.4, charging = true, startAt = T0 + 5 * MIN))
+        // Same SoC, same odometer, but the car says this charge began long after: a new charge.
+        val events = later.feed(reading(300, 41.4, charging = true, startAt = T0 + 290 * MIN, endAt = T0 + 25 * MIN))
+        assertEquals(listOf("Closed", "Opened"), events.map { it::class.simpleName })
+        val first = later.closed().single()
+        assertEquals(T0 + 25 * MIN, first.endAt) // the car's own end time for the earlier charge
+        assertEquals(T0 + 290 * MIN, later.state.open!!.startAt)
+    }
+
+    @Test
+    fun `one long charge with the car's start time is never split`() {
+        val h = Harness()
+        h.feed(reading(0, 30.0))
+        val start = T0 + 5 * MIN
+        var soc = 30.0
+        for (m in 10L..400L step 10) {
+            h.feed(reading(m, soc, charging = true, startAt = start, endAt = T0 - 1000 * MIN))
+            soc += 1.4
+        }
+        h.feed(reading(410, soc, charging = false))
+        assertEquals(1, h.closed().size)
+        assertEquals(1, h.sessions.size)
+    }
+
+    @Test
     fun `capacity prefers the override, then the car, then the default`() {
         assertEquals(52.9, ChargeLedger.effectiveCapacity(52.9, 37.3))
         assertEquals(37.3, ChargeLedger.effectiveCapacity(null, 37.3))

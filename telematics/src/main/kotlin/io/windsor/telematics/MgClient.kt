@@ -28,6 +28,14 @@ import kotlinx.serialization.json.contentOrNull
 /** The car did not answer in time (a sleeping or out-of-signal car), or MG said it can't reach it. */
 class VehicleUnreachableException(message: String) : TelematicsException(message)
 
+/**
+ * More than [MgClient.MAX_LOGINS_PER_HOUR] logins in an hour: something else (an MG app?) keeps taking
+ * the session, and each login spends MG's daily allowance. Nothing more is sent until [retryAtMs].
+ * (The guard is from Volta, Apache-2.0.)
+ */
+class LoginThrottledException(val retryAtMs: Long) :
+    TelematicsException("Signed in ${MgClient.MAX_LOGINS_PER_HOUR} times in the last hour; waiting before the next login")
+
 /** Which MG server answered. */
 enum class MgServer { NEW, OLD }
 
@@ -43,6 +51,8 @@ data class MgSessionState(
     val oldSession: TelematicsClient.Session? = null,
     /** Epoch seconds until which the newer server is skipped (outage or account not there). */
     val newServerSkippedUntil: Long = 0,
+    /** Epoch ms of recent logins that MG answered, for the hourly login cap. */
+    val recentLogins: List<Long> = emptyList(),
 )
 
 /**
@@ -70,6 +80,9 @@ class MgClient internal constructor(
     private val chargeBudgetMs: Long,
 ) {
     companion object {
+        /** Logins (either server) allowed in any hour before the client stops and waits. */
+        const val MAX_LOGINS_PER_HOUR = 3
+        private const val HOUR_MS = 3_600_000L
         /** Password characters the MG app sends at most. */
         private const val PASSWORD_MAX_LEN = 16
         private const val NEW_POLL_DELAY_MS = 3_000L
@@ -125,6 +138,18 @@ class MgClient internal constructor(
     private var old: TelematicsClient? = null
     private var newCars: Map<String, JsonObject>? = null
     private var newRefusedUnknown = false
+    private val recentLogins = ArrayDeque(saved?.recentLogins.orEmpty())
+
+    /** Throws [LoginThrottledException] when another login would pass the hourly cap. */
+    private fun checkLoginAllowed() {
+        val now = clockMs()
+        while (recentLogins.isNotEmpty() && now - recentLogins.first() >= HOUR_MS) recentLogins.removeFirst()
+        if (recentLogins.size >= MAX_LOGINS_PER_HOUR) throw LoginThrottledException(recentLogins.first() + HOUR_MS)
+    }
+
+    private fun recordLogin() {
+        recentLogins.addLast(clockMs())
+    }
 
     /** Logins actually sent to MG by this instance (either server). */
     var loginsSent: Int = 0
@@ -135,6 +160,7 @@ class MgClient internal constructor(
         newToken = newToken,
         oldSession = old?.currentSession() ?: oldSession,
         newServerSkippedUntil = newSkippedUntil,
+        recentLogins = recentLogins.toList(),
     )
 
     /** Forgets every session (the next call logs in afresh). */
@@ -183,12 +209,19 @@ class MgClient internal constructor(
     private suspend fun oldRead(includeCharge: Boolean): Status {
         val client = old ?: oldFactory(oldSession).also { old = it }
         val hadSession = client.currentSession() != null
+        if (!hadSession) checkLoginAllowed()
         try {
             val status = client.status(includeCharge = includeCharge)
-            if (!hadSession) loginsSent++
+            if (!hadSession) {
+                loginsSent++
+                recordLogin()
+            }
             return status
         } catch (e: LoginRejectedException) {
-            if (!hadSession) loginsSent++
+            if (!hadSession) {
+                loginsSent++
+                recordLogin()
+            }
             if (newRefusedUnknown || newSkipped()) {
                 // The newer server didn't say the password is wrong. Still treated as a refusal,
                 // so the caller backs off for hours rather than spending more daily logins.
@@ -196,6 +229,10 @@ class MgClient internal constructor(
             }
             throw e
         } catch (e: TelematicsException) {
+            if (!hadSession && client.currentSession() != null) {
+                loginsSent++ // logged in, then the read failed
+                recordLogin()
+            }
             throw if (e.message?.contains("not ready", ignoreCase = true) == true) VehicleUnreachableException(e.message!!) else e
         } catch (e: java.io.IOException) {
             throw TelematicsException("No connection to MG's older server", e)
@@ -206,10 +243,12 @@ class MgClient internal constructor(
 
     private suspend fun newLogin() {
         newRefusedUnknown = false
+        checkLoginAllowed()
         val form = loginForm(phone, password.take(PASSWORD_MAX_LEN), nowSec())
         loginsSent++
         // A login that got an answer may have cost a daily attempt: never repeat one that did.
         val reply = send("POST", NewServer.LOGIN_PATH, token = null, form = form, retry = { !it.clientError })
+        recordLogin() // MG answered, so it counts
         val token = (reply.data as? JsonObject)?.get("access_token")?.let { (it as? JsonPrimitive)?.contentOrNull }
         if (reply.code == 0 && !token.isNullOrEmpty()) {
             newToken = token
