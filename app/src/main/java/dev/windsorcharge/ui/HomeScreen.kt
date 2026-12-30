@@ -25,6 +25,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import dev.windsorcharge.core.Format
@@ -34,6 +35,7 @@ fun HomeScreen(state: UiState, busy: Boolean, onRefresh: () -> Unit, onSetup: ()
     val r = state.latest
     val sync = state.sync
     val now = System.currentTimeMillis()
+    val backgroundOk = rememberBackgroundUnrestricted()
     Column(
         Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
@@ -46,6 +48,11 @@ fun HomeScreen(state: UiState, busy: Boolean, onRefresh: () -> Unit, onSetup: ()
                 Button(onClick = onSetup) { Text("Open Settings") }
             }
             state.settings.paused -> Banner("Sync is paused. Nothing is read from MG until you resume it in Settings.", error = false)
+        }
+        if (!state.settings.demoMode && state.hasCredentials && !state.settings.paused && !backgroundOk) {
+            val context = LocalContext.current
+            Banner("Battery optimisation may stop the background reads, so charges could be missed.", error = false)
+            OutlinedButton(onClick = { BackgroundAccess.request(context) }) { Text("Allow background reads") }
         }
         if (!state.settings.demoMode) {
             val blocked = sync.loginBlockedUntil?.takeIf { it > now }
@@ -60,6 +67,13 @@ fun HomeScreen(state: UiState, busy: Boolean, onRefresh: () -> Unit, onSetup: ()
                 Text(Format.km(r?.rangeKm) + " range", style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(bottom = 12.dp))
             }
             r?.soc?.let { LinearProgressIndicator(progress = { (it / 100.0).toFloat() }, modifier = Modifier.fillMaxWidth()) }
+            state.estimatedRangeKm?.let { km ->
+                Text(
+                    "≈ ${Format.km(km)} at your mileage (${Format.oneDecimal(state.rangeKmPerKwh)} km/kWh)",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 when {
                     r?.isCharging == true -> AssistChip(onClick = {}, label = { Text("Charging") }, leadingIcon = { Icon(Icons.Filled.BatteryChargingFull, null) })
@@ -71,6 +85,12 @@ fun HomeScreen(state: UiState, busy: Boolean, onRefresh: () -> Unit, onSetup: ()
             if (r?.isCharging == true) {
                 LabelValue("Charging power", Format.kw(r.powerKw))
                 r.chargeRemainingMin?.let { LabelValue("Full in", Format.duration(it * 60_000L)) }
+            }
+        }
+
+        state.careTip?.let { tip ->
+            SectionCard(tip.title) {
+                Text(tip.text, style = MaterialTheme.typography.bodyMedium)
             }
         }
 

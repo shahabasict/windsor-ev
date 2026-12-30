@@ -7,17 +7,24 @@ import androidx.lifecycle.viewModelScope
 import dev.windsorcharge.BuildConfig
 import dev.windsorcharge.WindsorApp
 import dev.windsorcharge.core.AlertSettings
+import dev.windsorcharge.core.CarCare
 import dev.windsorcharge.core.CarReading
+import dev.windsorcharge.core.CareState
+import dev.windsorcharge.core.CareTip
 import dev.windsorcharge.core.ChargeSession
 import dev.windsorcharge.core.Stats
 import dev.windsorcharge.core.StatsCalculator
+import dev.windsorcharge.data.MetaKeys
 import dev.windsorcharge.data.SyncStatus
+import dev.windsorcharge.data.put
 import dev.windsorcharge.data.toCore
 import dev.windsorcharge.export.CsvExport
 import dev.windsorcharge.settings.AppSettings
 import dev.windsorcharge.settings.Credentials
+import dev.windsorcharge.sync.SyncMessages
 import dev.windsorcharge.sync.SyncOutcome
 import dev.windsorcharge.sync.Trigger
+import dev.windsorcharge.widget.WidgetUpdater
 import dev.windsorcharge.work.PollScheduler
 import java.time.ZoneId
 import kotlinx.coroutines.Dispatchers
@@ -43,6 +50,11 @@ data class UiState(
     val sync: SyncStatus = SyncStatus(),
     val stats: Stats? = null,
     val capacityKwh: Double = 38.0,
+    /** The battery-care tip worth showing now, if any. */
+    val careTip: CareTip? = null,
+    /** How far the current charge goes at your own mileage, and the km/kWh used for it. */
+    val estimatedRangeKm: Double? = null,
+    val rangeKmPerKwh: Double? = null,
 ) {
     val openSession: ChargeSession? get() = sessions.firstOrNull { it.open }
     val lastClosed: ChargeSession? get() = sessions.firstOrNull { !it.open }
@@ -74,14 +86,25 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             val sync = SyncStatus.from(meta)
             // Stats use the reading's own clock, so demo data (on a scripted clock) works too.
             val now = maxOf(System.currentTimeMillis(), latest?.polledAt ?: 0)
+            val stats = StatsCalculator.compute(list, latest, now, zone)
+            val capacity = dev.windsorcharge.core.ChargeLedger.effectiveCapacity(
+                settings.capacityOverrideKwh,
+                sync.carCapacityKwh ?: sync.learnedCapacityKwh.takeIf { !settings.demoMode },
+            )
+            val rows = meta.associate { it.key to it.value }
+            val care = CareState.decode(CareState.KEYS.associateWith { rows[MetaKeys.care(settings.source, it)] })
+            val mileage = stats.recentKmPerKwh ?: stats.overallKmPerKwh ?: stats.sinceLastCharge?.kmPerKwh
             UiState(
                 settings = settings,
                 hasCredentials = hasCreds,
                 latest = latest,
                 sessions = list,
                 sync = sync,
-                stats = StatsCalculator.compute(list, latest, now, zone),
-                capacityKwh = dev.windsorcharge.core.ChargeLedger.effectiveCapacity(settings.capacityOverrideKwh, sync.carCapacityKwh),
+                stats = stats,
+                capacityKwh = capacity,
+                careTip = CarCare.currentTip(care, latest, if (settings.demoMode) latest?.polledAt ?: now else now),
+                estimatedRangeKm = CarCare.estimatedRangeKm(latest?.soc, capacity, mileage),
+                rangeKmPerKwh = mileage,
             )
         }
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), UiState())
@@ -104,17 +127,16 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    private fun describe(o: SyncOutcome): String = when (o) {
-        is SyncOutcome.Ok -> "Updated from the car"
-        is SyncOutcome.Skipped -> o.reason
-        is SyncOutcome.Failed -> o.message
-    }
-
     /** One read now. Real mode: at most once per 2 minutes (the engine enforces it). */
     fun refreshNow() = launchBusy {
         val outcome = withContext(Dispatchers.IO) { graph.engine.sync(Trigger.MANUAL) }
-        messageState.value = describe(outcome)
-        PollScheduler.ensureRunning(getApplication())
+        messageState.value = SyncMessages.describe(outcome)
+        withContext(Dispatchers.IO) {
+            // A read that reached MG (or failed there) resets the background schedule, so no
+            // second read follows minutes later. A skipped one leaves the schedule alone.
+            if (outcome is SyncOutcome.Skipped) PollScheduler.ensureRunning(getApplication())
+            else PollScheduler.scheduleFromPolicy(getApplication())
+        }
     }
 
     fun saveCredentials(phone: String, password: String, vin: String) = launchBusy {
@@ -143,6 +165,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             graph.secure.clearAll()
             graph.mgSource.reset()
             PollScheduler.restart(getApplication())
+            WidgetUpdater.update(getApplication())
         }
         messageState.value = "Signed out on this phone. Readings and charges are kept."
     }
@@ -159,6 +182,25 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     fun setAlerts(change: (AlertSettings) -> AlertSettings) = graph.settings.update { it.copy(alerts = change(it.alerts)) }
 
+    /** "07:30" (or "7:30") sets the usual departure; empty turns the "won't finish by morning" alert off. */
+    fun setDeparture(text: String) {
+        val t = text.trim()
+        if (t.isEmpty()) {
+            graph.settings.update { it.copy(alerts = it.alerts.copy(departureMinute = null)) }
+            messageState.value = "Departure time cleared"
+            return
+        }
+        val m = Regex("""^(\d{1,2})[:.](\d{2})$""").find(t)
+        val h = m?.groupValues?.get(1)?.toIntOrNull()
+        val min = m?.groupValues?.get(2)?.toIntOrNull()
+        if (h == null || min == null || h !in 0..23 || min !in 0..59) {
+            messageState.value = "Use a 24-hour time like 07:30"
+            return
+        }
+        graph.settings.update { it.copy(alerts = it.alerts.copy(departureMinute = h * 60 + min)) }
+        messageState.value = "Usual departure set to %02d:%02d".format(h, min)
+    }
+
     fun setPaused(paused: Boolean) {
         graph.settings.update { it.copy(paused = paused) }
         viewModelScope.launch(Dispatchers.IO) { PollScheduler.restart(getApplication()) }
@@ -166,7 +208,10 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     fun setDemoMode(on: Boolean) {
         graph.settings.update { it.copy(demoMode = on) }
-        viewModelScope.launch(Dispatchers.IO) { PollScheduler.restart(getApplication()) }
+        viewModelScope.launch(Dispatchers.IO) {
+            PollScheduler.restart(getApplication())
+            WidgetUpdater.update(getApplication())
+        }
     }
 
     /** Plays one whole loop of the demo script at once. Demo mode only; no network. */
@@ -182,6 +227,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         withContext(Dispatchers.IO) {
             dao.deleteReadings("fake")
             dao.deleteSessions("fake")
+            CareState.KEYS.forEach { dao.put(MetaKeys.care("fake", it), null) }
+            WidgetUpdater.update(getApplication())
             graph.fakeSource.reset()
         }
         messageState.value = "Demo data deleted"

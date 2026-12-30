@@ -12,11 +12,16 @@ object MetaKeys {
     const val LOGIN_PROBLEM_SHOWN = "loginProblemShown"
     const val LAST_SERVER = "lastServer"
     const val CAR_CAPACITY = "carCapacityKwh"
+    const val CAPACITY_SAMPLES = "capacitySamples"
+    const val CAPACITY_LEARNED = "capacityLearnedKwh"
     const val LOGINS_SENT = "loginsSent"
     const val NEXT_POLL_AT = "nextPollAt"
     const val NEXT_POLL_REASON = "nextPollReason"
     const val DEMO_STEP = "demoStep"
     const val DEMO_START_AT = "demoStartAt"
+
+    /** Battery-care memory ([dev.windsorcharge.core.CareState]), kept apart per dataset ("mg"/"fake"). */
+    fun care(source: String, key: String) = "care.$source.$key"
 }
 
 /** What the UI shows about syncing, read from app_meta. */
@@ -29,6 +34,7 @@ data class SyncStatus(
     val consecutiveFailures: Int = 0,
     val lastServer: String? = null,
     val carCapacityKwh: Double? = null,
+    val learnedCapacityKwh: Double? = null,
     val loginsSent: Int = 0,
     val nextPollAt: Long? = null,
     val nextPollReason: String? = null,
@@ -45,6 +51,7 @@ data class SyncStatus(
                 consecutiveFailures = m[MetaKeys.FAILURES]?.toIntOrNull() ?: 0,
                 lastServer = m[MetaKeys.LAST_SERVER],
                 carCapacityKwh = m[MetaKeys.CAR_CAPACITY]?.toDoubleOrNull(),
+                learnedCapacityKwh = m[MetaKeys.CAPACITY_LEARNED]?.toDoubleOrNull(),
                 loginsSent = m[MetaKeys.LOGINS_SENT]?.toIntOrNull() ?: 0,
                 nextPollAt = m[MetaKeys.NEXT_POLL_AT]?.toLongOrNull(),
                 nextPollReason = m[MetaKeys.NEXT_POLL_REASON],

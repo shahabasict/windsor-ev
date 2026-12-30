@@ -38,7 +38,7 @@ MG has **no official API**. The protocol is community reverse-engineered, unoffi
 1. **Charge log:** start/end time and %, % and kWh added, duration, average and peak kW, fast/slow.
 2. **Mileage per charge cycle:** km and kWh since the last charge (from the car's own counters), km/kWh, Wh/km, km per 1 %.
 3. **Stats:** km/kWh overall and over the last 10 cycles, average charge time, average kWh per charge, the usual plug-in hour, charges per week, charts.
-4. **Live status and alerts:** battery %, range, plugged in or charging, kW, time to full. Notifications: charging started, charging stopped (with % added), 12 V low, MG login problems.
+4. **Live status and alerts:** battery %, range (the car's, and an estimate at your own km/kWh), plugged in or charging, kW, time to full, and a home-screen widget. Notifications: charging started, charging finished/stopped (with % added), 12 V low, MG login problems, low battery while parked, battery-care tips, 12 V getting weaker, and "charge won't finish by your departure".
 
 **Out of scope. Do not add:** GPS or trip recording, maps, costs/tariffs/GST, remote commands (lock, AC, find car…), tyres, doors, iOS, a cloud backend, analytics or crash-reporting SDKs.
 
@@ -46,12 +46,12 @@ MG has **no official API**. The protocol is community reverse-engineered, unoffi
 
 ## 2. The car, the accounts, MG's rules
 
-- **Battery:** about 38 kWh (Excite/Exclusive/Essence) or 52.9 kWh (Pro). Not hardcoded: Settings override → the car's `totalBatteryCapacityKwh` → 38.
+- **Battery:** about 38 kWh (Excite/Exclusive/Essence) or 52.9 kWh (Pro). Not hardcoded: Settings override → the car's `totalBatteryCapacityKwh` → the size learned from the car's energy ÷ SoC (`CapacityLearning`: median of the last 8 readings at ≥ 20 %, needs 3) → 38.
 - **Accounts:** the owner (master) account is on the owner's brother's phone. Two side accounts are linked to the car. **The app uses a side account that no MG app is signed into.**
 - **One session per account.** Logging in signs out every other client on that account, the MG app included.
-- **Logins per day are limited.** The session is saved (encrypted) and reused. After a rejected login the app waits **6 hours**.
+- **Logins per day are limited.** The session is saved (encrypted) and reused. After a rejected login the app waits **6 hours**. `MgClient` allows at most **3 logins per hour** (only logins MG answered count) and then throws `LoginThrottledException` until the oldest is an hour old.
 - **Two-step (SMS/OTP) login must be off** on that account. The app stops and says so if MG asks for a code.
-- **Every status read wakes the car's telematics unit** and costs 12 V battery. Polling is gentle (§6.4). A sleeping car can take 45 s or more to answer.
+- **Every status read wakes the car's telematics unit** and costs 12 V battery. Polling is gentle (§6.4). A sleeping car can take 45 s or more to answer: the older server is asked on **one** request for ~60 s (40 × 1.5 s), the newer server's requests time out after 30 s, and if the car still didn't answer the app waits 20 s and reads once more (same session).
 
 ---
 
@@ -75,6 +75,8 @@ WindsorCharge/  (git repo: windsor-ev)
 │   ├── StatsCalculator.kt       all stats (§6.3)
 │   ├── PollPolicy.kt            next poll interval (§6.4)
 │   ├── AlertRules.kt            which notifications fire, de-duplicated (§6.5)
+│   ├── CarCare.kt               low battery, care tips, 12 V trend, by-morning, range estimate (§6.5)
+│   ├── CapacityLearning.kt      battery size from energy ÷ SoC
 │   ├── DemoScenario.kt          the scripted demo car (§6.7)
 │   └── Format.kt
 └── app/                         ← Android (package dev.windsorcharge, applicationId dev.windsorcharge.app)
@@ -86,7 +88,8 @@ WindsorCharge/  (git repo: windsor-ev)
         ├── mg/CarSources.kt     MgCarSource (MgClient + Mutex), FakeCarSource (demo), StatusMapper
         ├── sync/SyncEngine.kt   one poll: guards → read → ledger → Room → alerts
         ├── work/Workers.kt      PollScheduler, PollWorker (chained one-time work), WatchdogWorker
-        ├── notify/Notifier.kt   channels "charging" and "alerts"
+        ├── notify/Notifier.kt   channels "charging", "alerts" and "tips"
+        ├── widget/BatteryWidget.kt  home-screen widget (RemoteViews)
         ├── export/CsvExport.kt
         └── ui/                  Compose screens: Home, Charges, ChargeDetail, Stats, Settings
 ```
@@ -156,6 +159,7 @@ Put the `export` lines in `~/.zshrc`. In the repo: `echo "sdk.dir=$ANDROID_HOME"
 - **Extend** while charging. Power samples ≥ 0.3 kW count. `fastSamples` counts those ≥ 10 kW. `gapFlag` is set if readings were more than 45 min apart. A gap never closes a session.
 - **Close** on the first not-charging reading: `isCharging == false`, or no charging status and unplugged, or (inferred) the car moved or SoC fell. `kwhAdded = (endSoc − startSoc)/100 × capacity`, **never** integrated power. The end time is the car's `chargeEndAt` if plausible, else the last charging reading if the car drove since, else now. After a drive, the end SoC is the last charging SoC.
 - **Kind:** with ≥ 3 power samples, a strict majority ≥ 10 kW means FAST. With fewer, average power (kWh / hours) ≥ 10 kW means FAST. With no power data and no average, UNKNOWN.
+- **Missed unplug:** a charging reading that finds an open session it can't belong to (the odometer moved, the SoC is more than 1.5 % lower, or the car's own charge start is after the open session was last seen) closes that session where it was last seen (the car's end time if plausible) and opens a new one. Adapted from Volta's ChargeTracker.
 - **Resume:** charging again within 20 min of a close, SoC not more than 1 % lower, and odometer moved less than 0.5 km: the same session reopens (no second "started" alert).
 - **Ignored values:** SoC outside 0–100; a SoC rise of more than 30 % within 30 min while the car says it is not charging; an odometer going backwards; absurd voltage, power or capacity.
 - **No charging status at all:** a parked SoC rise of 2 % or more opens an *inferred* session, and driving or a SoC drop closes it.
@@ -182,7 +186,15 @@ Put the `export` lines in `~/.zshrc`. In the repo: `echo "sdk.dir=$ANDROID_HOME"
 - Demo mode: a step every 20 s, no network constraint, no MG calls.
 
 ### 6.5 Alerts
-Charging started; charging stopped ("Charged 34% → 80% (+17.5 kWh) in 6 h 10 m"); 12 V below 12.0 V while not charging, at most once per 24 h; an MG login problem, shown once until it clears. Each can be switched off. `POST_NOTIFICATIONS` is requested at first launch (API 33+).
+Charging started; charging finished ("Charged 34% → 80% (+17.5 kWh) in 6 h 10 m"), or "Charging stopped: Stopped at 72% while still plugged in…" when the reading says plugged in, not charging, below 95 %; 12 V below 12.0 V while not charging, at most once per 24 h; an MG login problem, shown once until it clears. Each can be switched off. `POST_NOTIFICATIONS` is requested at first launch (API 33+).
+
+`CarCare` (pure, ideas from Volta) adds, per dataset, with its memory in app_meta (`care.<source>.*`):
+- **Low battery:** under 15 % while not plugged in; once, re-armed at 20 % or when plugged in.
+- **Battery-care tips** (one at a time, on Home and as a quiet notification at most once a day each): "Charge soon" after a day under 20 % unplugged; "Time for a full charge" after 7 days without 99 %+ (LFP needs to see full now and then).
+- **12 V getting weaker:** one resting reading a day (not charging), 21 kept; last week's median minus this week's ≥ 0.2 V and this week's < 12.4 V; at most once a week.
+- **Charge won't finish by departure:** with a departure time set in Settings, an overnight charge (19:00–05:00) whose countdown ends after it; once per charge, with the expected % at departure.
+- **Range at your mileage** on Home: SoC × capacity × km/kWh (last 10 cycles, else overall, else since last charge).
+- **Widget** (`widget/BatteryWidget.kt`, RemoteViews): redrawn after every stored reading; never reads the car itself.
 
 ### 6.6 Failures
 | Exception | What the app does |
@@ -190,6 +202,7 @@ Charging started; charging stopped ("Charged 34% → 80% (+17.5 kWh) in 6 h 10 m
 | `OtpRequiredException` | Blocks logins for 6 h. Banner and alert: "turn off two-step login". |
 | `LoginRejectedException` | Blocks logins for 6 h. Banner and alert. Saving *different* credentials lifts the block. |
 | `SessionExpiredException` | Clears the saved session and blocks for 1 h ("this account is signed in elsewhere"). |
+| `LoginThrottledException` | 3 logins in the last hour: blocks until the oldest is an hour old. Banner and alert. |
 | `VehicleUnreachableException` | Shows "car didn't answer" and tries again at the next poll. |
 | anything else | Records the message, counts a failure, and backs off after 3. |
 
@@ -226,8 +239,8 @@ If the Kotlin client fails but you suspect the account or server, compare **once
 | # | Step | Command | Passes when |
 |---|---|---|---|
 | 1 | Toolchain | `./gradlew --version` | Gradle 8.11.1, JVM 17 |
-| 2 | Telematics | `./gradlew :telematics:test` | 59 tests green (goldens, crypto, newer-server port). **Never edit golden data to make a test pass.** |
-| 3 | Core | `./gradlew :core:test` | 29 tests green: ledger, stats, poll policy, alerts, demo |
+| 2 | Telematics | `./gradlew :telematics:test` | 64 tests green (goldens, crypto, newer-server port). **Never edit golden data to make a test pass.** |
+| 3 | Core | `./gradlew :core:test` | 44 tests green: ledger, stats, poll policy, alerts, battery care, capacity learning, demo |
 | 4 | Build | `./gradlew :app:assembleDebug` | `app/build/outputs/apk/debug/app-debug.apk` |
 | 5 | App unit tests | `./gradlew :app:testDebugUnitTest` | green |
 | 6 | Lint | `./gradlew :app:lintDebug` | 0 errors (the "newer version" warnings are expected) |
@@ -251,7 +264,7 @@ When a step fails: fix it, rerun that step and everything before it, then contin
 
 ## 9. Things to watch on the real phone
 
-- Battery optimisation: if polls stop for hours, check *Settings → Apps → WindsorCharge → Battery → Unrestricted* and say so in the README.
+- Battery optimisation: Settings → Sync in the app shows "Background reads: allowed / may be stopped", with an "Allow background reads" button (Home shows a banner too). On a Samsung, also keep WindsorCharge out of Battery → Background usage limits → Sleeping / Deep sleeping apps. If polls still stop for hours, record when and for how long.
 - MG app conflicts: if `SessionExpiredException` repeats, some MG app is using the same side account.
 - The `loginsSent` counter on the Settings screen should stay low (one per real login). If it climbs every poll, something is wrong. Stop and report.
 

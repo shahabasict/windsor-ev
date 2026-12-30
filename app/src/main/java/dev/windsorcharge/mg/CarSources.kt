@@ -13,9 +13,11 @@ import io.windsor.telematics.ChargeStatus
 import io.windsor.telematics.MgClient
 import io.windsor.telematics.MgReading
 import io.windsor.telematics.MgServer
+import io.windsor.telematics.VehicleUnreachableException
 import java.time.LocalDate
 import java.time.LocalTime
 import java.time.ZoneId
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 
@@ -75,12 +77,24 @@ class MgCarSource(private val secure: SecureStore, private val dao: WindsorDao) 
         }
         val loginsBefore = c.loginsSent
         try {
-            StatusMapper.toReading(c.read(includeCharge = true), System.currentTimeMillis())
+            val reading = try {
+                c.read(includeCharge = true)
+            } catch (e: VehicleUnreachableException) {
+                // A deep-sleeping car can miss the first wait: give it a moment and ask once more
+                // (mg-windsor-ha's wake retry). Same session, so no extra login.
+                delay(WAKE_RETRY_DELAY_MS)
+                c.read(includeCharge = true)
+            }
+            StatusMapper.toReading(reading, System.currentTimeMillis())
         } finally {
             secure.saveSession(c.sessionState())
             val sent = c.loginsSent - loginsBefore
             if (sent > 0) dao.put(MetaKeys.LOGINS_SENT, (dao.int(MetaKeys.LOGINS_SENT) ?: 0) + sent)
         }
+    }
+
+    companion object {
+        const val WAKE_RETRY_DELAY_MS = 20_000L
     }
 
     /** Forgets the in-memory client (after sign-out or new credentials). */

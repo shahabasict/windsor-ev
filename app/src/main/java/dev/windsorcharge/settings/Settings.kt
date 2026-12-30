@@ -32,6 +32,11 @@ class SettingsStore(context: Context) {
             chargingStopped = prefs.getBoolean("alertStopped", true),
             low12v = prefs.getBoolean("alertLow12v", true),
             loginProblem = prefs.getBoolean("alertLogin", true),
+            lowBattery = prefs.getBoolean("alertLowBattery", true),
+            batteryCare = prefs.getBoolean("alertBatteryCare", true),
+            auxTrend = prefs.getBoolean("alertAuxTrend", true),
+            chargeByMorning = prefs.getBoolean("alertByMorning", true),
+            departureMinute = prefs.getInt("departureMinute", -1).takeIf { it in 0 until 24 * 60 },
         ),
         paused = prefs.getBoolean("paused", false),
         demoMode = prefs.getBoolean("demoMode", false),
@@ -45,6 +50,11 @@ class SettingsStore(context: Context) {
             .putBoolean("alertStopped", s.alerts.chargingStopped)
             .putBoolean("alertLow12v", s.alerts.low12v)
             .putBoolean("alertLogin", s.alerts.loginProblem)
+            .putBoolean("alertLowBattery", s.alerts.lowBattery)
+            .putBoolean("alertBatteryCare", s.alerts.batteryCare)
+            .putBoolean("alertAuxTrend", s.alerts.auxTrend)
+            .putBoolean("alertByMorning", s.alerts.chargeByMorning)
+            .putInt("departureMinute", s.alerts.departureMinute ?: -1)
             .putBoolean("paused", s.paused)
             .putBoolean("demoMode", s.demoMode)
             .apply()

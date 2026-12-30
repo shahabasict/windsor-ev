@@ -1,13 +1,13 @@
 # Third-party notices
 
-WindsorCharge includes or adapts code from the following MIT-licensed projects.
+WindsorCharge includes or adapts code from the following projects, and takes ideas from one more.
 
 ## windsor-telematics
 
 - Source: https://github.com/nsimhaprasad/windsor-telematics (commit `0e139201036cce1df1f218aaa8a65bfeed0e985f`)
 - Copyright (c) 2026 nsimhaprasad
 - Used: copied as the `telematics/` module (`TelematicsClient.kt`, `Models.kt`, `Errors.kt`, `internal/*`, and the tests with `goldens.json`). Its full license, which also carries the mg-ismart-india-client notice, is in [`telematics/LICENSE`](telematics/LICENSE).
-- Changes: the build uses this repository's Kotlin and library versions, and the live probe test is excluded from the default test task.
+- Changes: the build uses this repository's Kotlin and library versions, and the live probe test is excluded from the default test task. In `internal/TapV21.kt`, a spent status budget now ends the poll instead of starting a second request (as mg-ismart-india-client does), the status budget is 40 polls (~60 s, as mg-windsor-ha) and the charging budget 10.
 
 ## mg-ismart-india-client
 
@@ -21,9 +21,15 @@ WindsorCharge includes or adapts code from the following MIT-licensed projects.
 - Copyright (c) nsimhaprasad
 - Used: the charge-session rules in `core/src/main/kotlin/dev/windsorcharge/core/ChargeLedger.kt` (open on charging, gaps never close a session, kWh from the SoC swing, majority-of-readings fast/slow, resume, start-SoC anchoring) are adapted from `record/ChargeLedger.kt` and `core/BatteryMath.kt`.
 
+## Volta (ideas only, no code copied)
+
+- Source: https://github.com/irshadm/volta-android (commit `8f52197`)
+- Copyright 2026 Irshad, licensed under the Apache License, Version 2.0 (https://www.apache.org/licenses/LICENSE-2.0)
+- Used as a reference, re-implemented here rather than copied: closing a charge whose unplug was never seen (`ChargeLedger.isStale`), learning the battery size from energy ÷ SoC (`CapacityLearning`), the hourly login cap (`MgClient.MAX_LOGINS_PER_HOUR`), the "stopped while still plugged in" alert, and in `CarCare.kt` the low-battery alert, the LFP battery-care tips, the 12 V trend, the "charge won't finish by morning" alert and the range at your own mileage. The home-screen widget follows the same idea as Volta's (pushed after each reading, never reading the car itself).
+
 ---
 
-All three are distributed under the MIT License:
+The three projects above with code in this repository are distributed under the MIT License:
 
 ```
 Permission is hereby granted, free of charge, to any person obtaining a copy

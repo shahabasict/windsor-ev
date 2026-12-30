@@ -3,6 +3,9 @@ package dev.windsorcharge.sync
 import androidx.room.withTransaction
 import dev.windsorcharge.core.AlertMemory
 import dev.windsorcharge.core.AlertRules
+import dev.windsorcharge.core.CapacityLearning
+import dev.windsorcharge.core.CarCare
+import dev.windsorcharge.core.CareState
 import dev.windsorcharge.core.CarReading
 import dev.windsorcharge.core.ChargeLedger
 import dev.windsorcharge.data.MetaKeys
@@ -17,12 +20,15 @@ import dev.windsorcharge.notify.Notifier
 import dev.windsorcharge.settings.SecureStore
 import dev.windsorcharge.settings.SettingsStore
 import io.windsor.telematics.LoginRejectedException
+import io.windsor.telematics.LoginThrottledException
+import io.windsor.telematics.MgClient
 import io.windsor.telematics.OtpRequiredException
 import io.windsor.telematics.SessionExpiredException
 import io.windsor.telematics.TelematicsException
 import io.windsor.telematics.VehicleUnreachableException
 import java.io.IOException
 import java.text.DateFormat
+import java.time.ZoneId
 import java.util.Date
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.sync.Mutex
@@ -47,6 +53,8 @@ class SyncEngine(
     private val mgSource: CarSource,
     private val fakeSource: CarSource,
     private val notifier: Notifier,
+    /** Called after every stored reading (the home-screen widget redraws). */
+    private val onRecorded: suspend () -> Unit = {},
     private val clock: () -> Long = { System.currentTimeMillis() },
 ) {
     private val dao = db.dao()
@@ -92,11 +100,20 @@ class SyncEngine(
         val s = settings.current
         val source = raw.source
         raw.capacityKwh?.let { dao.put(MetaKeys.CAR_CAPACITY, it) }
+        // Learn the pack size from energy ÷ SoC (the Windsor doesn't send its size). Real car only.
+        if (source == "mg") {
+            CapacityLearning.sample(raw.soc, raw.batteryEnergyKwh)?.let { sample ->
+                val samples = CapacityLearning.append(CapacityLearning.parse(dao.meta(MetaKeys.CAPACITY_SAMPLES)), sample)
+                dao.put(MetaKeys.CAPACITY_SAMPLES, CapacityLearning.format(samples))
+                dao.put(MetaKeys.CAPACITY_LEARNED, CapacityLearning.learned(samples))
+            }
+        }
         val capacity = ChargeLedger.effectiveCapacity(
             s.capacityOverrideKwh,
-            raw.capacityKwh ?: dao.meta(MetaKeys.CAR_CAPACITY)?.toDoubleOrNull(),
+            raw.capacityKwh ?: dao.meta(MetaKeys.CAR_CAPACITY)?.toDoubleOrNull()
+                ?: (if (source == "mg") dao.meta(MetaKeys.CAPACITY_LEARNED)?.toDoubleOrNull() else null),
         )
-        val events = db.withTransaction {
+        val recorded = db.withTransaction {
             val state = ChargeLedger.State(
                 open = dao.openSession(source)?.toCore(),
                 lastClosed = dao.latestClosed(source)?.toCore(),
@@ -104,17 +121,13 @@ class SyncEngine(
             )
             val result = ChargeLedger.observe(state, raw, capacity)
             dao.insertReading(result.reading.toEntity())
-            result.events.map { e ->
+            for (e in result.events) {
                 val entity = e.session.toEntity()
-                if (e.session.id == 0L) {
-                    val id = dao.insertSession(entity)
-                    e to e.session.copy(id = id)
-                } else {
-                    dao.updateSession(entity)
-                    e to e.session
-                }
-            }.map { it.first }
+                if (e.session.id == 0L) dao.insertSession(entity) else dao.updateSession(entity)
+            }
+            result
         }
+        val events = recorded.events
 
         val memory = AlertMemory(
             lastLow12vAt = dao.long(MetaKeys.LOW12V_ALERT_AT),
@@ -125,11 +138,24 @@ class SyncEngine(
         dao.put(MetaKeys.LOW12V_ALERT_AT, alerts.memory.lastLow12vAt)
         dao.put(MetaKeys.LOGIN_PROBLEM_SHOWN, alerts.memory.loginProblemShown)
 
+        // Battery care: low battery, tips, 12 V trend, charge won't finish by morning. Kept per dataset.
+        val care = CarCare.evaluate(recorded.reading, recorded.state.open, loadCare(source), s.alerts, ZoneId.systemDefault())
+        care.alerts.forEach { notifier.show(it) }
+        saveCare(source, care.state)
+
         dao.put(MetaKeys.LAST_SUCCESS_AT, now)
         dao.put(MetaKeys.LAST_ERROR, null)
         dao.put(MetaKeys.LOGIN_PROBLEM, null)
         dao.put(MetaKeys.FAILURES, 0)
         dao.put(MetaKeys.LAST_SERVER, raw.server)
+        onRecorded()
+    }
+
+    private suspend fun loadCare(source: String): CareState =
+        CareState.decode(CareState.KEYS.associateWith { dao.meta(MetaKeys.care(source, it)) })
+
+    private suspend fun saveCare(source: String, state: CareState) {
+        state.encode().forEach { (k, v) -> dao.put(MetaKeys.care(source, k), v) }
     }
 
     private suspend fun fail(e: Exception, now: Long): SyncOutcome.Failed {
@@ -149,6 +175,11 @@ class SyncEngine(
                 secure.clearSession()
                 dao.put(MetaKeys.LOGIN_BLOCKED_UNTIL, now + SIGNED_OUT_BLOCK_MS)
                 "Signed out: this account was signed in somewhere else (an MG app?). Use a side account that no MG app uses. Trying again at ${time(now + SIGNED_OUT_BLOCK_MS)}."
+                    .also { loginProblem = it }
+            }
+            is LoginThrottledException -> {
+                dao.put(MetaKeys.LOGIN_BLOCKED_UNTIL, e.retryAtMs)
+                "Signed in to MG ${MgClient.MAX_LOGINS_PER_HOUR} times in the last hour, so something else (an MG app?) may be using this account. To protect the daily login limit, the app waits until ${time(e.retryAtMs)}."
                     .also { loginProblem = it }
             }
             is VehicleUnreachableException -> "The car didn't answer in time (asleep or no mobile signal). Will try again."

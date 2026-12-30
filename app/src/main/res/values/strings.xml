@@ -1,4 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">WindsorCharge</string>
+    <string name="widget_soc_placeholder">--%</string>
+    <string name="widget_setup">Open the app to set up</string>
+    <string name="widget_description">Battery, range and charging at a glance</string>
 </resources>
