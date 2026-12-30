@@ -35,3 +35,7 @@
 - Also new: a missed-unplug fix in the charge ledger, battery size learned from the car, a 3-logins-per-hour cap, clearer stop alerts, battery-care alerts and tips, the range at your mileage, and a home-screen widget.
 - Comparison with Volta (github.com/irshadm/volta-android): same older-server login as ours; Volta has no newer-server support and says it needs the **owner** account. Whether MG's newer server serves our **side** account is still the key unknown for ladder 9–10.
 - Next: install the new APK, wake the car, then one **Test connection** (it now reports the server and whether a charging status came).
+
+## Update — 2026-12-30 (Mac agent)
+- Applied Agent A's 2026-12-29 patch (expected patch sha256 verified after repairing two copy-paste repetitions in the Appendix A base64). Mac ladder 1–8 all pass: 64 telematics, 44 core, 6 app tests; lint 0 errors / 39 warnings; emulator demo checks including the widget and background-reads prompt pass (details in the handoff log).
+- Steps 9–10 are pending: the owner's phone is not connected over adb right now, so the new APK could not be reinstalled. Next: connect the phone, install `app-debug.apk`, make sure the side account is saved, wake the car, then do one **Test connection** and record the server + charging-status answer here.
